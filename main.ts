@@ -1,86 +1,60 @@
-import { App, Editor, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { Plugin } from 'obsidian';
 
 // Remember to rename these classes and interfaces!
 
-interface MyPluginSettings {
+interface ObsidianExperimentPluginSettings {
 	mySetting: string;
 }
 
-const DEFAULT_SETTINGS: MyPluginSettings = {
+const DEFAULT_SETTINGS: ObsidianExperimentPluginSettings = {
 	mySetting: 'default'
 }
 
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
+export default class ObsidianExperimentPlugin extends Plugin {
+	settings: ObsidianExperimentPluginSettings;
 
 	async onload() {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		const ribbonIconEl = this.addRibbonIcon('dice', 'Sample Plugin', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
-		// Perform additional things with the ribbon
-		ribbonIconEl.addClass('my-plugin-ribbon-class');
-
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status Bar Text');
-
-		// This adds a simple command that can be triggered anywhere
-		this.addCommand({
-			id: 'open-sample-modal-simple',
-			name: 'Open sample modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'sample-editor-command',
-			name: 'Sample editor command',
-			editorCallback: (editor: Editor, _view: MarkdownView) => {
-				console.log(editor.getSelection());
-				editor.replaceSelection('Sample Editor Command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-sample-modal-complex',
-			name: 'Open sample modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
+		// Регистрируем постпроцессор blackImage
+		this.registerMarkdownPostProcessor((el, ctx) => {
+			const observer = new MutationObserver((mutations) => {
+				for (const mutation of mutations) {
+					mutation.addedNodes.forEach((node) => {
+						if (node.nodeType === Node.ELEMENT_NODE) {
+							const element = node as HTMLElement;
+							if (element.tagName === "IMG") {
+								wrapImage(element as HTMLImageElement);
+							}
+							const imgList = element.querySelectorAll?.("img") || [];
+							imgList.forEach(img => wrapImage(img));
+						}
+					});
 				}
-			}
+			});
+
+			// Обработать уже существующие изображения
+			const images = el.querySelectorAll("img");
+			images.forEach(img => wrapImage(img));
+
+			// Наблюдаем за новыми изображениями
+			observer.observe(el, { childList: true, subtree: true });
+
+			// Очистка
+			const component = new (class {
+				load() {}
+				onload() {}
+				unload() {}
+				onunload() {
+					observer.disconnect();
+				}
+			})();
+
+			ctx.addChild(component);
 		});
-
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			console.log('click', evt);
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
 	}
 
-	onunload() {
-
-	}
+	onunload() {}
 
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
@@ -91,44 +65,62 @@ export default class MyPlugin extends Plugin {
 	}
 }
 
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
+const wrapImage = (img: HTMLImageElement) => {
+	if (img.parentElement?.classList.contains("black-image-wrapper")) {
+		return;
 	}
 
-	onOpen() {
-		const {contentEl} = this;
-		contentEl.setText('Woah!');
-	}
+	const parent = img.parentElement;
+	if (!parent) return;
 
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
-	}
-}
+	const width = img.width || img.getAttribute("width") || img.naturalWidth || 200;
+	const height = img.height || img.getAttribute("height") || img.naturalHeight || 150;
 
-class SampleSettingTab extends PluginSettingTab {
-	plugin: MyPlugin;
+	const wrapper = document.createElement("div");
+	wrapper.className = "black-image-wrapper";
+	wrapper.style.cssText = `
+		position: relative;
+		display: inline-block;
+		width: ${width}px;
+		height: ${height}px;
+		vertical-align: bottom;
+	`;
 
-	constructor(app: App, plugin: MyPlugin) {
-		super(app, plugin);
-		this.plugin = plugin;
-	}
+	const placeholder = document.createElement("div");
+	placeholder.className = "black-image-placeholder";
+	placeholder.style.cssText = `
+		position: absolute;
+		top: 0; left: 0;
+		width: 100%; height: 100%;
+		background-color: #1e1e1e;
+		z-index: 1;
+		pointer-events: auto;
+		transition: opacity 0.4s ease;
+		opacity: 1;
+		box-shadow: 0px 0px 0px 1px #00000080;
+	`;
 
-	display(): void {
-		const {containerEl} = this;
+	placeholder.addEventListener("mouseenter", () => {
+		placeholder.style.opacity = "0";
+	});
+	placeholder.addEventListener("mouseleave", () => {
+		placeholder.style.opacity = "1";
+	});
 
-		containerEl.empty();
+	// 🔥 Сначала вставляем wrapper на место img (пока img ещё в parent)
+	parent.replaceChild(wrapper, img);
 
-		new Setting(containerEl)
-			.setName('Setting #1')
-			.setDesc('It\'s a secret')
-			.addText(text => text
-				.setPlaceholder('Enter your secret')
-				.setValue(this.plugin.settings.mySetting)
-				.onChange(async (value) => {
-					this.plugin.settings.mySetting = value;
-					await this.plugin.saveSettings();
-				}));
-	}
+	// 🔥 Теперь безопасно добавляем img внутрь wrapper
+	wrapper.appendChild(img);
+	wrapper.appendChild(placeholder);
+
+	// Настройка стилей img
+	img.style.cssText = `
+		position: absolute;
+		top: 0; left: 0;
+		width: 100%; height: 100%;
+		object-fit: contain;
+		z-index: 0;
+		pointer-events: none;
+	`;
 }
